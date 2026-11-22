@@ -70,15 +70,18 @@ const buttonStyle: React.CSSProperties = {
 
 // Detect the visitor's phone processor (ABI) from the browser, so the
 // page shows exactly ONE download button for their own phone — nobody
-// has to choose between APKs. Default is arm64-v8a: the build for
-// most modern phones.
+// has to choose between APKs. Safe default is armeabi-v7a when
+// detection is inconclusive: the 32-bit build installs and runs on
+// 64-bit Android too, so it can never fail to install, while an
+// arm64 default hands 32-bit phones (e.g. Galaxy A10s) a build that
+// cannot install at all.
 function detectAbiFromUserAgent(): string {
-  if (typeof navigator === "undefined") return "arm64-v8a";
+  if (typeof navigator === "undefined") return "armeabi-v7a";
   const ua = navigator.userAgent || "";
   if (/aarch64|arm64/i.test(ua)) return "arm64-v8a";
   if (/x86_64|amd64|win64|wow64|x64/i.test(ua)) return "x86_64";
   if (/armv7|armeabi/i.test(ua)) return "armeabi-v7a";
-  return "arm64-v8a";
+  return "armeabi-v7a";
 }
 
 export default function DownloadButton({
@@ -91,7 +94,7 @@ export default function DownloadButton({
     verify: string;
   };
 }) {
-  const [abi, setAbi] = useState("arm64-v8a");
+  const [abi, setAbi] = useState("armeabi-v7a");
 
   useEffect(() => {
     const uaData = (
