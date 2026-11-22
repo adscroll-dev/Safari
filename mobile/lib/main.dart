@@ -259,6 +259,15 @@ String chatPageText(BuildContext context, String key) {
   return text[key]?[index] ?? key;
 }
 
+/// Normalizes a contact-search query: trims, lowercases, and drops a
+/// leading '@'. The app shows every username as '@username', so users
+/// type what they see — and '@name' must still find 'name'.
+String normalizeContactQuery(String raw) {
+  var q = raw.trim().toLowerCase();
+  if (q.startsWith('@')) q = q.substring(1);
+  return q;
+}
+
 class AssistantWelcomeContent extends StatelessWidget {
   const AssistantWelcomeContent({
     super.key,
@@ -502,6 +511,10 @@ class _HomePageState extends State<HomePage>
   WebSocketChannel? _ws;
   Timer? _wsChatRefreshTimer;
   DateTime? _lastWsChatRefreshAt;
+  // Live-socket reconnect: a dead socket retries with backoff instead
+  // of staying offline until the next login.
+  Timer? _wsReconnectTimer;
+  int _wsReconnectAttempts = 0;
   E2eeClient? _e2ee;
   CallController? _call;
   final RTCVideoRenderer _remoteRenderer = RTCVideoRenderer();
@@ -1149,6 +1162,13 @@ class _HomePageState extends State<HomePage>
         defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_consumePendingCallNavigation());
     }
+    // Coming back to the foreground: chats created or messaged while
+    // the app was away must show up — refresh the list, and reopen
+    // the live socket if it died while backgrounded.
+    if (state == AppLifecycleState.resumed && _user != null) {
+      unawaited(_refreshChats());
+      if (_offline) _connectWs();
+    }
     // Stage 8: arm the app lock when the app leaves the foreground
     // (WhatsApp locks on background). Unlocking needs the PIN or a
     // fingerprint — the chats stay hidden until then.
@@ -1175,6 +1195,7 @@ class _HomePageState extends State<HomePage>
     _authAnim.dispose();
     _ringAnim.dispose();
     _wsChatRefreshTimer?.cancel();
+    _wsReconnectTimer?.cancel();
     _ws?.sink.close();
     _call?.dispose();
     _remoteRenderer.dispose();
@@ -1481,12 +1502,20 @@ class _HomePageState extends State<HomePage>
   void _connectWs() {
     final token = _api.token;
     if (token == null) return;
+    // Replace any previous socket first: closing it fires its onDone,
+    // which must not schedule a reconnect — the guard below only
+    // reconnects when the closed socket is still the current one.
+    _wsReconnectTimer?.cancel();
+    unawaited(_ws?.sink.close());
     final wsUrl = _api.baseUrl.replaceFirst('http', 'ws');
-    _ws = IOWebSocketChannel.connect(
+    final channel = IOWebSocketChannel.connect(
       Uri.parse('$wsUrl/ws'),
       headers: {'Authorization': 'Bearer $token'},
     );
-    _ws!.stream.listen((raw) {
+    _ws = channel;
+    channel.stream.listen((raw) {
+      // Any live event proves the socket works: reset the backoff.
+      _wsReconnectAttempts = 0;
       final ev = jsonDecode(raw) as Map<String, dynamic>;
       final type = ev['type'] as String? ?? '';
       if (type == 'message' && ev['message'] != null) {
@@ -1498,6 +1527,14 @@ class _HomePageState extends State<HomePage>
           // Real unread marker for a chat that is not open.
           setState(() => _unreadChatIds.add(msg['chat_id'] as String));
         }
+        _scheduleWsChatRefresh();
+      } else if (type == 'chat_created' && ev['chat_id'] is String) {
+        // A chat was created with me (or I created one from another
+        // device) after this socket connected: join its live room now
+        // and refresh the list, so the chat — and any message already
+        // sent in it — shows up without waiting for a restart.
+        final chatId = ev['chat_id'] as String;
+        _ws?.sink.add(jsonEncode({'type': 'subscribe', 'chat_id': chatId}));
         _scheduleWsChatRefresh();
       } else if (type == 'message_sync' && ev['message'] != null) {
         // Multi-device: our own other device sent a message.
@@ -1587,8 +1624,28 @@ class _HomePageState extends State<HomePage>
       // Offline: the socket died. The cached chats stay on screen;
       // sending queues in the outbox until the internet is back.
       if (mounted) setState(() => _offline = true);
+      if (_ws == channel) _scheduleWsReconnect();
     }, onDone: () {
       if (mounted) setState(() => _offline = true);
+      if (_ws == channel) _scheduleWsReconnect();
+    });
+  }
+
+  /// Reconnects the live socket with backoff (2s, 4s, 8s, 16s, then
+  /// 30s). Reconnecting re-joins the rooms of the current chat list,
+  /// so chats created while offline start delivering live again.
+  /// Never reconnects after logout (no token) or after dispose.
+  void _scheduleWsReconnect() {
+    if (!mounted || _api.token == null) return;
+    _wsReconnectTimer?.cancel();
+    _wsReconnectAttempts++;
+    final step = _wsReconnectAttempts < 5 ? _wsReconnectAttempts : 5;
+    final seconds = [0, 2, 4, 8, 16, 30][step];
+    _wsReconnectTimer = Timer(Duration(seconds: seconds), () {
+      _wsReconnectTimer = null;
+      if (!mounted || _api.token == null) return;
+      unawaited(_refreshChats());
+      _connectWs();
     });
   }
 
@@ -1884,8 +1941,9 @@ class _HomePageState extends State<HomePage>
   }
 
   /// Opens a chat by id (used when the user taps an FCM notification).
-  /// Does nothing when the chat is not in the loaded list — the user
-  /// can still open it from the chat list.
+  /// If the chat is not in the loaded list yet — e.g. a brand-new DM
+  /// created while the app was offline — refresh the list first
+  /// instead of silently doing nothing.
   void _openChatById(String chatId) {
     for (final c in _chats) {
       if (c is Map<String, dynamic> && c['id'] == chatId) {
@@ -1893,6 +1951,15 @@ class _HomePageState extends State<HomePage>
         return;
       }
     }
+    unawaited(_refreshChats().then((_) {
+      if (!mounted) return;
+      for (final c in _chats) {
+        if (c is Map<String, dynamic> && c['id'] == chatId) {
+          unawaited(_openChat(c));
+          return;
+        }
+      }
+    }));
   }
 
   Future<void> _openChat(Map<String, dynamic> chat) async {
@@ -8779,7 +8846,20 @@ class _HomePageState extends State<HomePage>
                     ),
                     onTap: () async {
                       Navigator.pop(sheetContext);
-                      final users = await _api.listUsers();
+                      // A failed directory load used to fail silently and
+                      // the dialog never opened (e.g. cold-start timeout).
+                      List<dynamic> users;
+                      try {
+                        users = await _api.listUsers();
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                              content:
+                                  Text('Could not load contacts: $e')),
+                        );
+                        return;
+                      }
                       if (!mounted || users.isEmpty) return;
                       // Stage 7: contact search — pick by name or username.
                       final queryCtrl = TextEditingController();
@@ -8808,8 +8888,8 @@ class _HomePageState extends State<HomePage>
                                         if (m['id'] == _user?['id']) {
                                           return false;
                                         }
-                                        final q =
-                                            queryCtrl.text.trim().toLowerCase();
+                                        final q = normalizeContactQuery(
+                                            queryCtrl.text);
                                         if (q.isEmpty) return true;
                                         final name =
                                             ((m['display_name'] as String?) ??
@@ -9010,7 +9090,7 @@ class _HomePageState extends State<HomePage>
   /// Stage 7: users whose name or username matches the current
   /// search text (up to 8), excluding myself.
   List<Map<String, dynamic>> _contactSearchResults() {
-    final q = _searchCtrl.text.trim().toLowerCase();
+    final q = normalizeContactQuery(_searchCtrl.text);
     if (q.isEmpty) return [];
     return _usersById.values
         .where((u) {
