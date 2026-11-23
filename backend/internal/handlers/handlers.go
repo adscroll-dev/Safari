@@ -129,7 +129,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 		storeName = "memory"
 	}
 	middleware.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"status": "ok", "service": "vyro-backend", "version": "0.7.12",
+		"status": "ok", "service": "vyro-backend", "version": "0.7.13",
 		"store": storeName, "fcm": h.fcmStatus(),
 		"time": time.Now().UTC().Format(time.RFC3339),
 	})
@@ -273,6 +273,9 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
+	// Users type the username as the app shows it — "@username" —
+	// so a leading '@' must not make the search miss.
+	q = strings.TrimPrefix(q, "@")
 	out := []models.PublicUser{}
 	for _, u := range h.Store.ListUsers() {
 		if u.ID == middleware.UserID(r) {
@@ -433,6 +436,13 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 	if err := h.Store.CreateChat(chat); err != nil {
 		middleware.WriteError(w, http.StatusInternalServerError, "could not create chat")
 		return
+	}
+	// Tell every member — including members already connected, whose
+	// sockets joined their rooms before this chat existed — so their
+	// apps subscribe to the new room and refresh the chat list
+	// instead of learning about the chat only after a restart.
+	for _, memberID := range members {
+		h.Hub.BroadcastToUser(memberID, ws.Event{Type: "chat_created", ChatID: chat.ID})
 	}
 	middleware.WriteJSON(w, http.StatusCreated, chat)
 }

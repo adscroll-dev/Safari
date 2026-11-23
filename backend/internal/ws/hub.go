@@ -18,7 +18,9 @@
 //
 // Outbound server events: "message", "message_edited", "message_deleted",
 // "presence" (user online/offline), "typing", "message_read",
-// "message_delivered", and the call-* relay events.
+// "message_delivered", "chat_created" (a chat was created with the
+// recipient — the client subscribes to its room and refreshes its
+// chat list), and the call-* relay events.
 //
 // Multi-device sync (v0.6): a message a user sends from one device is
 // fanned out to their other devices as a "message_sync" event (same
@@ -65,7 +67,7 @@ func NewHub() *Hub {
 
 // Event is the JSON envelope sent over the socket.
 type Event struct {
-	Type      string          `json:"type"` // message | message_sync | message_edited | message_deleted | presence | typing | message_read | message_delivered | call-offer | call-answer | call-ice | call-end
+	Type      string          `json:"type"` // message | message_sync | message_edited | message_deleted | presence | typing | message_read | message_delivered | chat_created | call-offer | call-answer | call-ice | call-end
 	ChatID    string          `json:"chat_id,omitempty"`
 	Message   *models.Message `json:"message,omitempty"`
 	MessageID string          `json:"message_id,omitempty"`
@@ -97,10 +99,16 @@ func (h *Hub) Broadcast(ev Event) {
 	}
 }
 
-// BroadcastToChat delivers ev to the connections of the given member user
-// ids that joined chatID, and returns the user ids that actually received
-// it (used for delivery receipts). The sender is included in memberIDs
+// BroadcastToChat delivers ev to every connected device of the given
+// member user ids, and returns the user ids that actually received it
+// (used for delivery receipts). The sender is included in memberIDs
 // but never receives their own message back.
+//
+// Delivery is based on membership alone, not on room membership: a
+// connection that was opened before the chat existed never joined
+// its room, and must still receive the message live — otherwise a
+// new DM stays invisible on the other phone until restart. Rooms
+// still scope typing and call-signaling relay.
 func (h *Hub) BroadcastToChat(chatID string, memberIDs []string, senderID string, ev Event) []string {
 	data, err := json.Marshal(ev)
 	if err != nil {
@@ -113,9 +121,8 @@ func (h *Hub) BroadcastToChat(chatID string, memberIDs []string, senderID string
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delivered := map[string]bool{}
-	for conn := range h.rooms[chatID] {
-		cl := h.clients[conn]
-		if cl == nil || !cl.chats[chatID] || !members[cl.userID] || cl.userID == senderID {
+	for conn, cl := range h.clients {
+		if cl == nil || !members[cl.userID] || cl.userID == senderID {
 			continue
 		}
 		if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {

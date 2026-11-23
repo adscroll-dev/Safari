@@ -211,4 +211,15 @@ void main() {
       );
     }
   });
+
+  test('Contact search strips a leading @ (usernames show as @name)', () {
+    // The app shows every username as '@username', so users type what
+    // they see — and '@liora' must still find 'liora'.
+    expect(normalizeContactQuery('@liora_safari'), 'liora_safari');
+    expect(normalizeContactQuery('@Liora'), 'liora');
+    expect(normalizeContactQuery('  @Liora  '), 'liora');
+    expect(normalizeContactQuery('liora'), 'liora');
+    expect(normalizeContactQuery('نجم'), 'نجم');
+    expect(normalizeContactQuery(''), '');
+  });
 }
