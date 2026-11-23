@@ -25,30 +25,35 @@ type Apk = {
 // Chats headings in light mode; no blocking issues in final review).
 // Rebuilt again 2026-11-21 (same 0.7.12): Assistant intro word now
 // uses ZWNJ half-spaces (ChatGPT rebuilt-APK review); new APK hashes.
+// Rebuilt 2026-11-23 — v0.7.13: two-phone live delivery fix (server
+// delivers to all connected devices + chat_created; app subscribes/
+// refreshes, WS reconnect with backoff) + username search strips
+// leading @ + download defaults to armeabi-v7a when ABI detection is
+// inconclusive; ChatGPT review: no confirmed defects, packaging PASS.
 const apks: Apk[] = [
   {
     abi: "arm64-v8a",
-    href: "/downloads/safari-0.7.12-arm64-v8a.apk",
+    href: "/downloads/safari-0.7.13-arm64-v8a.apk",
     size: "35.3 MB",
-    bytes: "35,340,515 bytes",
+    bytes: "35,340,505 bytes",
     sha256:
-      "446759f39a41db2de0f0b7f7f0ace49fec1ff0ec47d332f92a43bca0c5f777bc",
+      "ebbb1fc5b39cc35b811dff96c23618ff3b11b844956c79e43fd52c55a0d0856b",
   },
   {
     abi: "armeabi-v7a",
-    href: "/downloads/safari-0.7.12-armeabi-v7a.apk",
+    href: "/downloads/safari-0.7.13-armeabi-v7a.apk",
     size: "28.5 MB",
-    bytes: "28,451,535 bytes",
+    bytes: "28,467,911 bytes",
     sha256:
-      "84ec2a29af227947eef9d80442f1ea3124302158c59943b42134e3cb65779813",
+      "2168b4967131a9ee7d10b3c7524205c599373b537f3c41d45981325f73669bc7",
   },
   {
     abi: "x86_64",
-    href: "/downloads/safari-0.7.12-x86_64.apk",
-    size: "37.8 MB",
-    bytes: "37,819,361 bytes",
+    href: "/downloads/safari-0.7.13-x86_64.apk",
+    size: "37.9 MB",
+    bytes: "37,884,890 bytes",
     sha256:
-      "2d479f7ff578461259416002221acc592a800b9b3a949b4664e843275788d3e1",
+      "c1d245a75d816b2ea04ae729c714a3b4eb3157e05b5299c13b5581bdcb2bacf4",
   },
 ];
 
