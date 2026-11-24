@@ -132,8 +132,10 @@ class ApiClient {
       'POST', '/api/auth/resend-code', {'email': email, 'purpose': purpose});
 
   Future<List<dynamic>> listChats() => _getList('/api/chats');
-  Future<List<dynamic>> listMessages(String chatId) =>
-      _getList('/api/chats/$chatId/messages?limit=50');
+  // Newest-first paging: offset counts back from the newest message,
+  // so offset=50 loads the next 50 older ones (load-more).
+  Future<List<dynamic>> listMessages(String chatId, {int offset = 0}) =>
+      _getList('/api/chats/$chatId/messages?limit=50&offset=$offset');
 
   /// v0.4: [ttlSeconds] sends a disappearing message (60..604800).
   /// v0.7: [forwardedFrom]/[forwardedFromId] mark a forwarded message.

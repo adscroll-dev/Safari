@@ -75,9 +75,10 @@ func TestStage1ChatGaps(t *testing.T) {
 
 	// --- Pin message ---
 	m1 := sendMsg(t, h, aliceTok, chatID, map[string]interface{}{"content": "pin me"})
-	// Pinning a message from another chat is rejected.
-	otherChat := makeDM(t, h, aliceTok, bobID) // second DM id differs
-	_ = otherChat
+	// Pinning a message from another chat is rejected. (A second DM
+	// with Bob would return the SAME chat — DM dedupe — so the other
+	// chat here is a group.)
+	otherChat := makeGroup(t, h, aliceTok, []string{bobID})
 	rec = doJSON(t, h, http.MethodPost, "/api/chats/"+otherChat+"/pin-message", map[string]string{"message_id": m1.ID}, aliceTok)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("pin foreign message: %d, want 400", rec.Code)

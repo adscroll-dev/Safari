@@ -382,6 +382,14 @@ func doJSON(t *testing.T, h *Handler, method, path string, body interface{}, tok
 				h.CancelScheduled(w, r)
 			case strings.HasPrefix(path, "/api/messages/") && strings.HasSuffix(path, "/read"):
 				h.MarkRead(w, r)
+			case strings.HasPrefix(path, "/api/messages/") && strings.HasSuffix(path, "/reactions"):
+				if method == http.MethodPost {
+					h.AddReaction(w, r)
+				} else if method == http.MethodDelete {
+					h.RemoveReaction(w, r)
+				} else {
+					middleware.WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
+				}
 			case strings.HasPrefix(path, "/api/messages/") && strings.HasSuffix(path, "/delete-for-me"):
 				h.DeleteMessageForMe(w, r)
 			case strings.HasPrefix(path, "/api/messages/") && strings.HasSuffix(path, "/view"):

@@ -1153,7 +1153,7 @@ export default function LandingContent() {
           >
             {[
               [t.versionLabel, "0.7.13 (Beta)"],
-              [t.sizeLabel, "35.3 MB · 28.4 MB · 37.8 MB"],
+              [t.sizeLabel, "35.3 MB · 28.5 MB · 37.9 MB"],
               [t.updated, t.updatedValue],
               [t.requires, "Android 6.0+"],
               [t.offeredBy, "Safari Team"],

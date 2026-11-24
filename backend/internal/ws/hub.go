@@ -20,7 +20,9 @@
 // "presence" (user online/offline), "typing", "message_read",
 // "message_delivered", "chat_created" (a chat was created with the
 // recipient — the client subscribes to its room and refreshes its
-// chat list), and the call-* relay events.
+// chat list), the call-* relay events, and "error" (a client frame was
+// rejected: invalid JSON, an unknown frame type, or subscribing to a
+// chat the user is not a member of).
 //
 // Multi-device sync (v0.6): a message a user sends from one device is
 // fanned out to their other devices as a "message_sync" event (same
@@ -47,10 +49,15 @@ var upgrader = websocket.Upgrader{
 }
 
 // Hub tracks connected clients grouped by chat room.
+//
+// CanJoin, when set, gates "subscribe" frames: a client may only join
+// rooms for chats they belong to. A denied subscribe gets an "error"
+// event back instead of being silently ignored.
 type Hub struct {
 	mu      sync.Mutex
 	clients map[*websocket.Conn]*client // conn -> client
 	rooms   map[string]map[*websocket.Conn]bool
+	CanJoin func(userID, chatID string) bool
 }
 
 type client struct {
@@ -67,13 +74,15 @@ func NewHub() *Hub {
 
 // Event is the JSON envelope sent over the socket.
 type Event struct {
-	Type      string          `json:"type"` // message | message_sync | message_edited | message_deleted | presence | typing | message_read | message_delivered | chat_created | call-offer | call-answer | call-ice | call-end
+	Type      string          `json:"type"` // message | message_sync | message_edited | message_deleted | presence | typing | message_read | message_delivered | chat_created | error | call-offer | call-answer | call-ice | call-end
 	ChatID    string          `json:"chat_id,omitempty"`
 	Message   *models.Message `json:"message,omitempty"`
 	MessageID string          `json:"message_id,omitempty"`
 	UserID    string          `json:"user_id,omitempty"`
 	Online    bool            `json:"online,omitempty"`
 	Typing    bool            `json:"typing,omitempty"`
+	// Error carries a human-readable reason on "error" events.
+	Error string `json:"error,omitempty"`
 	// Payload carries an opaque WebRTC signaling object (SDP offer/
 	// answer or ICE candidate) for call-* events. The server relays
 	// it verbatim and never inspects it.
@@ -245,6 +254,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string, chatI
 		}
 	}()
 	// Read loop: typing / subscribe / call-signaling frames from this client.
+	// Rejected frames get an "error" event back instead of being
+	// silently ignored, so the client gets feedback.
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
@@ -256,17 +267,29 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string, chatI
 			Payload  json.RawMessage `json:"payload"`
 			ToUserID string          `json:"to_user_id"`
 		}
-		if err := json.Unmarshal(raw, &frame); err != nil || frame.ChatID == "" {
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			h.sendError(conn, "", "invalid frame: not valid JSON")
 			continue
 		}
 		switch frame.Type {
 		case "subscribe":
+			if frame.ChatID == "" {
+				h.sendError(conn, "", "subscribe requires chat_id")
+				continue
+			}
+			if h.CanJoin != nil && !h.CanJoin(userID, frame.ChatID) {
+				h.sendError(conn, frame.ChatID, "cannot subscribe to this chat")
+				continue
+			}
 			h.mu.Lock()
 			if _, ok := h.clients[conn]; ok {
 				h.joinLocked(conn, frame.ChatID)
 			}
 			h.mu.Unlock()
 		case "typing":
+			if frame.ChatID == "" {
+				continue
+			}
 			// Forward to the other members of that room only.
 			ev := Event{Type: "typing", ChatID: frame.ChatID, UserID: userID, Typing: true}
 			data, err := json.Marshal(ev)
@@ -277,6 +300,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string, chatI
 			h.relayToRoomLocked(frame.ChatID, conn, "", data)
 			h.mu.Unlock()
 		case "call-offer", "call-answer", "call-ice", "call-end":
+			if frame.ChatID == "" {
+				continue
+			}
 			// WebRTC signaling: relay the payload verbatim to the
 			// other member(s) of the room. The sender is in the room
 			// (they joined it), so membership is already enforced;
@@ -289,6 +315,24 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string, chatI
 			h.mu.Lock()
 			h.relayToRoomLocked(frame.ChatID, conn, frame.ToUserID, data)
 			h.mu.Unlock()
+		default:
+			h.sendError(conn, frame.ChatID, "unknown frame type: "+frame.Type)
 		}
+	}
+}
+
+// sendError writes an "error" event back to one connection.
+func (h *Hub) sendError(conn *websocket.Conn, chatID, msg string) {
+	data, err := json.Marshal(Event{Type: "error", ChatID: chatID, Error: msg})
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.clients[conn]; !ok {
+		return
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+		h.removeLocked(conn)
 	}
 }
