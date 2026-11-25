@@ -30,30 +30,38 @@ type Apk = {
 // refreshes, WS reconnect with backoff) + username search strips
 // leading @ + download defaults to armeabi-v7a when ABI detection is
 // inconclusive; ChatGPT review: no confirmed defects, packaging PASS.
+// Rebuilt 2026-11-25 — v0.7.14: all 13 defects from the 0.7.13
+// needle-tip bug hunt fixed (newest-50 message paging + load-more,
+// login rate limit by real client IP, duplicate-DM prevention, poll
+// singular option_index, reply validation, emails removed from public
+// user search, /api/chats limit/offset, full @-strip, 4096-char cap,
+// single-emoji reactions, self-DM rejected, WS error events) +
+// download-page sizes/date fixed; ChatGPT review: identity, signing,
+// permissions and native libraries PASS, no confirmed defect.
 const apks: Apk[] = [
   {
     abi: "arm64-v8a",
-    href: "/downloads/safari-0.7.13-arm64-v8a.apk",
+    href: "/downloads/safari-0.7.14-arm64-v8a.apk",
     size: "35.3 MB",
-    bytes: "35,340,505 bytes",
+    bytes: "35,340,507 bytes",
     sha256:
-      "ebbb1fc5b39cc35b811dff96c23618ff3b11b844956c79e43fd52c55a0d0856b",
+      "a5f9c77b8a41f21656d4f97197b60ba837a3214ca563989ad1d8318bfcf4f0ce",
   },
   {
     abi: "armeabi-v7a",
-    href: "/downloads/safari-0.7.13-armeabi-v7a.apk",
+    href: "/downloads/safari-0.7.14-armeabi-v7a.apk",
     size: "28.5 MB",
-    bytes: "28,467,911 bytes",
+    bytes: "28,467,908 bytes",
     sha256:
-      "2168b4967131a9ee7d10b3c7524205c599373b537f3c41d45981325f73669bc7",
+      "079943016e27cb0d3c11017e77480fc59629588787c8227c3936c1ec450f4ffc",
   },
   {
     abi: "x86_64",
-    href: "/downloads/safari-0.7.13-x86_64.apk",
+    href: "/downloads/safari-0.7.14-x86_64.apk",
     size: "37.9 MB",
-    bytes: "37,884,890 bytes",
+    bytes: "37,884,895 bytes",
     sha256:
-      "c1d245a75d816b2ea04ae729c714a3b4eb3157e05b5299c13b5581bdcb2bacf4",
+      "bb14587951f204f5506c099273cc5a9d4e6a02a4386c0d970d23dfa858eb8036",
   },
 ];
 
