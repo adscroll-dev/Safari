@@ -259,13 +259,19 @@ String chatPageText(BuildContext context, String key) {
   return text[key]?[index] ?? key;
 }
 
-/// Normalizes a contact-search query: trims, lowercases, and drops a
-/// leading '@'. The app shows every username as '@username', so users
-/// type what they see — and '@name' must still find 'name'.
+/// Normalizes a contact-search query: trims, lowercases, and drops
+/// ALL leading/trailing '@'. The app shows every username as
+/// '@username', so users type what they see — and '@name' must still
+/// find 'name'. A query of only '@' becomes empty, matching nobody.
 String normalizeContactQuery(String raw) {
   var q = raw.trim().toLowerCase();
-  if (q.startsWith('@')) q = q.substring(1);
-  return q;
+  while (q.startsWith('@')) {
+    q = q.substring(1);
+  }
+  while (q.endsWith('@')) {
+    q = q.substring(0, q.length - 1);
+  }
+  return q.trim();
 }
 
 class AssistantWelcomeContent extends StatelessWidget {
@@ -482,6 +488,12 @@ class _HomePageState extends State<HomePage>
   Map<String, Map<String, dynamic>> _usersById = {};
   final Map<String, Map<String, dynamic>> _presenceByUserId = {};
   List<dynamic> _messages = [];
+  // Load-more for older messages: the server pages newest-first (50
+  // per page), so opening a chat shows the latest 50 and this flag
+  // says whether an older page may exist. True only when a full page
+  // was just loaded.
+  bool _hasMoreMessages = false;
+  bool _loadingMore = false;
   List<dynamic> _stories = [];
   Map<String, dynamic>? _activeChat;
   final List<Map<String, dynamic>> _assistantMessages = [];
@@ -1977,6 +1989,8 @@ class _HomePageState extends State<HomePage>
       _replyTo = null;
       _editingId = null;
       _peerIdCache = '';
+      _hasMoreMessages = false;
+      _loadingMore = false;
       _unreadChatIds.remove(chat['id'] as String);
       // v0.7 drafts: restore the unsent text of this chat, if any.
       _draft.text = _drafts?.draftFor(chatId) ?? '';
@@ -2001,6 +2015,8 @@ class _HomePageState extends State<HomePage>
       setState(() {
         _messages = [...msgs, ...queued];
         _offline = false;
+        // A full page means an older page may exist (load-more).
+        _hasMoreMessages = msgs.length >= 50;
       });
       await _saveCachedMessages(chatId);
       for (final m in msgs) {
@@ -2041,6 +2057,7 @@ class _HomePageState extends State<HomePage>
         setState(() {
           _messages = [...msgs, ...queued];
           _offline = false;
+          _hasMoreMessages = msgs.length >= 50;
         });
         await _saveCachedMessages(_activeChat!['id'] as String);
         for (final m in msgs) {
@@ -2060,6 +2077,32 @@ class _HomePageState extends State<HomePage>
         }
       }
     } catch (_) {}
+  }
+
+  /// Load the next 50 older messages and prepend them. The offset
+  /// counts server-loaded messages only — queued (unsent) messages
+  /// sit at the end of _messages and are not on the server yet.
+  Future<void> _loadMoreMessages() async {
+    if (_activeChat == null || _loadingMore || !_hasMoreMessages) return;
+    setState(() => _loadingMore = true);
+    try {
+      final chatId = _activeChat!['id'] as String;
+      final queued = _queuedMessagesFor(chatId);
+      final offset = _messages.length - queued.length;
+      final older = await _api.listMessages(chatId, offset: offset);
+      if (!mounted || _activeChat?['id'] != chatId) return;
+      setState(() {
+        _messages = [...older, ..._messages];
+        _loadingMore = false;
+        // A short page means the beginning of the chat was reached.
+        if (older.length < 50) _hasMoreMessages = false;
+      });
+      for (final m in older) {
+        _maybeDecrypt(m as Map<String, dynamic>);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
   }
 
   void _sendTyping() {
@@ -9052,7 +9095,26 @@ class _HomePageState extends State<HomePage>
                     subtitle: Text('@${u['username'] as String? ?? ''}'),
                     onTap: () async {
                       Navigator.pop(context);
-                      final chat = await _api.createDm(u['id'] as String);
+                      // Open the existing DM when there is one instead
+                      // of creating a second thread (the server dedupes
+                      // too, but this avoids the round trip).
+                      final peerId = u['id'] as String;
+                      Map<String, dynamic>? existing;
+                      for (final c in _chats) {
+                        if (c is Map<String, dynamic> &&
+                            c['type'] == 'dm' &&
+                            (c['member_ids'] as List?)
+                                    ?.contains(peerId) ==
+                                true) {
+                          existing = c;
+                          break;
+                        }
+                      }
+                      if (existing != null) {
+                        await _openChat(existing);
+                        return;
+                      }
+                      final chat = await _api.createDm(peerId);
                       await _refreshChats();
                       await _openChat(chat);
                     },
@@ -9626,6 +9688,20 @@ class _HomePageState extends State<HomePage>
               if (_activeChat?['pinned_message'] is Map<String, dynamic>)
                 _pinnedBanner(
                     _activeChat!['pinned_message'] as Map<String, dynamic>),
+              // Load-more: the server pages newest-first (50 per page);
+              // this loads the next 50 older messages above.
+              if (_hasMoreMessages)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Center(
+                    child: TextButton(
+                      onPressed: _loadingMore ? null : _loadMoreMessages,
+                      child: Text(_loadingMore
+                          ? 'Loading older messages…'
+                          : 'Load older messages'),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
@@ -9747,6 +9823,10 @@ class _HomePageState extends State<HomePage>
                               Expanded(
                                 child: TextField(
                                   controller: _draft,
+                                  // Same 4096-character cap as the server
+                                  // (Telegram parity); the server rejects
+                                  // longer messages with 400.
+                                  maxLength: 4096,
                                   decoration: const InputDecoration(
                                     hintText: 'Message',
                                     border: InputBorder.none,
@@ -9755,6 +9835,8 @@ class _HomePageState extends State<HomePage>
                                     filled: false,
                                     contentPadding: EdgeInsets.symmetric(
                                         horizontal: 16, vertical: 12),
+                                    // No character counter under the input.
+                                    counterText: '',
                                   ),
                                   onChanged: (_) => _sendTyping(),
                                   onSubmitted: (_) => _send(),

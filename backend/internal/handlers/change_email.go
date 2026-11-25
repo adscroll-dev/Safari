@@ -101,5 +101,5 @@ func (h *Handler) VerifyEmailChange(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	middleware.WriteJSON(w, http.StatusOK, user.Public())
+	middleware.WriteJSON(w, http.StatusOK, user.Self())
 }

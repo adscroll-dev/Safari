@@ -613,11 +613,15 @@ func (s *PostgresStore) MessagesForChat(chatID string, limit, offset int) []*mod
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// Newest-first paging: offset counts back from the newest message,
+	// so opening a chat shows the latest 50 and offset=50 loads the
+	// next 50 older ones. Rows come back newest-first and are reversed
+	// to chronological order for the client.
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+messageColumns+` FROM messages
 		 WHERE chat_id = $1 AND deleted_at IS NULL
 		   AND (expires_at IS NULL OR expires_at > now())
-		 ORDER BY created_at ASC, id ASC LIMIT $2 OFFSET $3`, chatID, limit, offset)
+		 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, chatID, limit, offset)
 	if err != nil {
 		return []*models.Message{}
 	}
@@ -628,6 +632,9 @@ func (s *PostgresStore) MessagesForChat(chatID string, limit, offset int) []*mod
 		if err == nil {
 			out = append(out, m)
 		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	s.loadReactions(ctx, out)
 	s.loadReceipts(ctx, out)

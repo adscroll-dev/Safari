@@ -221,5 +221,13 @@ void main() {
     expect(normalizeContactQuery('liora'), 'liora');
     expect(normalizeContactQuery('نجم'), 'نجم');
     expect(normalizeContactQuery(''), '');
+    // Bug hunt #9: strip ALL leading/trailing '@', and a query of
+    // only '@' matches nobody (empty query).
+    expect(normalizeContactQuery('@@liora_safari'), 'liora_safari');
+    expect(normalizeContactQuery('liora@'), 'liora');
+    expect(normalizeContactQuery('@@liora@@'), 'liora');
+    expect(normalizeContactQuery('@'), '');
+    expect(normalizeContactQuery('@@'), '');
+    expect(normalizeContactQuery('@ liora '), 'liora');
   });
 }

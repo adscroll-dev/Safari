@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,6 +43,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/vyro/backend/internal/auth"
 	"github.com/vyro/backend/internal/e2ee"
@@ -54,6 +57,32 @@ import (
 )
 
 var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+
+// maxMessageChars caps message text and media captions (Telegram
+// parity). Counted in runes, so Persian text counts by character.
+const maxMessageChars = 4096
+
+// isSingleEmoji accepts one emoji (including ZWJ sequences, flags and
+// keycaps): 1-8 runes, no ASCII letters or whitespace, at least one
+// non-ASCII rune. It rejects plain words like "notanemoji" while
+// accepting real emoji the app picker offers (👍, ❤️, 👨‍👩‍👧, 🇦🇫).
+func isSingleEmoji(s string) bool {
+	s = strings.TrimSpace(s)
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 8 {
+		return false
+	}
+	hasNonASCII := false
+	for _, r := range s {
+		if r > 127 {
+			hasNonASCII = true
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return hasNonASCII
+}
 
 type Handler struct {
 	Store       store.StoreIface
@@ -129,7 +158,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 		storeName = "memory"
 	}
 	middleware.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"status": "ok", "service": "vyro-backend", "version": "0.7.13",
+		"status": "ok", "service": "vyro-backend", "version": "0.7.14",
 		"store": storeName, "fcm": h.fcmStatus(),
 		"time": time.Now().UTC().Format(time.RFC3339),
 	})
@@ -222,6 +251,26 @@ type loginReq struct {
 	Password string `json:"password"`
 }
 
+// clientIP returns the real client IP for rate limiting. The backend
+// sits behind Render's proxy, which appends the connecting IP to
+// X-Forwarded-For — the last entry is the IP that connected to the
+// proxy, so a client cannot spoof it by sending its own header.
+// Without the header it falls back to the TCP peer address with the
+// ephemeral port stripped: keying on RemoteAddr as-is let every fresh
+// connection bypass the login limit (a new port per attempt).
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
+			return ip
+		}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
 // Login checks the password (v0.7) and, on success, emails a 6-digit
 // verification code instead of issuing a token. The token is issued
 // only by POST /api/auth/verify-login. The login rate limit (5
@@ -238,7 +287,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.TrimSpace(strings.ToLower(req.Email))
-	key := r.RemoteAddr + "|" + email
+	key := clientIP(r) + "|" + email
 	if !h.LoginLimits.Allow(key) {
 		middleware.WriteError(w, http.StatusTooManyRequests, "too many login attempts, try again in 15 minutes")
 		return
@@ -268,22 +317,29 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	middleware.WriteJSON(w, http.StatusOK, user.Public())
+	middleware.WriteJSON(w, http.StatusOK, user.Self())
 }
 
 func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
+	hadQuery := q != ""
 	// Users type the username as the app shows it — "@username" —
-	// so a leading '@' must not make the search miss.
-	q = strings.TrimPrefix(q, "@")
+	// so leading (or trailing) '@' must not make the search miss.
+	// Strip ALL of them, and the whitespace around them.
+	q = strings.Trim(strings.Trim(q, "@"), " \t")
+	if hadQuery && q == "" {
+		// A query of only "@" (or whitespace) matches nobody —
+		// previously it listed every user.
+		middleware.WriteJSON(w, http.StatusOK, []models.PublicUser{})
+		return
+	}
 	out := []models.PublicUser{}
 	for _, u := range h.Store.ListUsers() {
 		if u.ID == middleware.UserID(r) {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(u.Username), q) &&
-			!strings.Contains(strings.ToLower(u.DisplayName), q) &&
-			!strings.Contains(strings.ToLower(u.Email), q) {
+			!strings.Contains(strings.ToLower(u.DisplayName), q) {
 			continue
 		}
 		pub := u.Public()
@@ -359,6 +415,19 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pinned chats first, archived last (Telegram-style ordering).
 	sortChats(chats)
+	// Pagination, consistent with GET /messages: limit<=0 means all.
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(chats) {
+		chats = []*models.Chat{}
+	} else if limit > 0 && offset+limit < len(chats) {
+		chats = chats[offset : offset+limit]
+	} else if offset > 0 {
+		chats = chats[offset:]
+	}
 	middleware.WriteJSON(w, http.StatusOK, chats)
 }
 
@@ -422,9 +491,25 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 			middleware.WriteError(w, http.StatusBadRequest, "dm requires exactly one other member")
 			return
 		}
+		if members[1] == me {
+			middleware.WriteError(w, http.StatusBadRequest, "cannot create a dm with yourself")
+			return
+		}
 		if h.Store.IsBlocked(me, members[1]) {
 			middleware.WriteError(w, http.StatusForbidden, "user is blocked")
 			return
+		}
+		// Dedupe: a DM with this peer already exists — return it
+		// (200) instead of creating a second thread. Without this,
+		// every New DM tap on the same contact fragmented history
+		// across identical threads.
+		for _, c := range h.Store.ChatsForUser(me) {
+			if c.Type == models.ChatDM && len(c.MemberIDs) == 2 &&
+				((c.MemberIDs[0] == me && c.MemberIDs[1] == members[1]) ||
+					(c.MemberIDs[1] == me && c.MemberIDs[0] == members[1])) {
+				middleware.WriteJSON(w, http.StatusOK, c)
+				return
+			}
 		}
 	}
 	chat := &models.Chat{Type: typ, Title: req.Title, OwnerID: me, MemberIDs: members}
@@ -546,6 +631,10 @@ type sendMessageReq struct {
 	Content         string   `json:"content"`
 	Kind            string   `json:"kind"`
 	ReplyToID       string   `json:"reply_to_id"`
+	// ReplyTo is accepted as an alias of reply_to_id: some clients
+	// send "reply_to", and silently ignoring it stored messages with
+	// no reply link at all.
+	ReplyTo         string   `json:"reply_to"`
 	FileURL         string   `json:"file_url"`
 	FileName        string   `json:"file_name"`
 	FileSize        int64    `json:"file_size"`
@@ -669,8 +758,10 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 			middleware.WriteError(w, http.StatusBadRequest, "content is required")
 			return
 		}
-		if len(req.Content) > 10000 {
-			middleware.WriteError(w, http.StatusBadRequest, "message too long (max 10000 characters)")
+		// Telegram parity: at most 4096 characters (runes, so Persian
+		// text counts by character, not by byte).
+		if utf8.RuneCountInString(req.Content) > maxMessageChars {
+			middleware.WriteError(w, http.StatusBadRequest, "message too long (max 4096 characters)")
 			return
 		}
 	} else if kind != "location" && kind != "contact" {
@@ -683,17 +774,24 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 			middleware.WriteError(w, http.StatusBadRequest, "file_size exceeds the upload limit")
 			return
 		}
-		if len(req.Content) > 10000 {
-			middleware.WriteError(w, http.StatusBadRequest, "caption too long (max 10000 characters)")
+		if utf8.RuneCountInString(req.Content) > maxMessageChars {
+			middleware.WriteError(w, http.StatusBadRequest, "caption too long (max 4096 characters)")
 			return
 		}
 		if req.FileName == "" {
 			req.FileName = filepath.Base(req.FileURL)
 		}
 	}
+	// A reply must point at a real message IN THIS CHAT — a dangling
+	// reference (or one from another chat) is rejected instead of
+	// being stored with a preview that points nowhere.
+	if req.ReplyToID == "" {
+		req.ReplyToID = req.ReplyTo
+	}
 	if req.ReplyToID != "" {
-		if _, err := h.Store.MessageByID(req.ReplyToID); err != nil {
-			middleware.WriteError(w, http.StatusBadRequest, "reply_to message not found")
+		orig, err := h.Store.MessageByID(req.ReplyToID)
+		if err != nil || orig.ChatID != chatID {
+			middleware.WriteError(w, http.StatusBadRequest, "reply_to message not found in this chat")
 			return
 		}
 	}
@@ -848,6 +946,10 @@ func (h *Handler) AddReaction(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Emoji) == "" {
 		middleware.WriteError(w, http.StatusBadRequest, "emoji is required")
+		return
+	}
+	if !isSingleEmoji(req.Emoji) {
+		middleware.WriteError(w, http.StatusBadRequest, "emoji must be a single emoji")
 		return
 	}
 	if err := h.Store.AddReaction(id, middleware.UserID(r), req.Emoji); err != nil {

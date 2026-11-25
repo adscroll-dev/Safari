@@ -59,7 +59,7 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	middleware.WriteJSON(w, http.StatusOK, user.Public())
+	middleware.WriteJSON(w, http.StatusOK, user.Self())
 }
 
 type reportUserReq struct {

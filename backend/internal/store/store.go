@@ -49,6 +49,9 @@ type StoreIface interface {
 
 	CreateMessage(m *models.Message) error
 	MessageByID(id string) (*models.Message, error)
+	// MessagesForChat pages newest-first: offset counts back from the
+	// newest message, and the returned slice is chronological (oldest
+	// of the page first), so opening a chat shows the latest messages.
 	MessagesForChat(chatID string, limit, offset int) []*models.Message
 	// Chat-list previews (WhatsApp-style): the latest message in a
 	// chat, and how many messages from others userID has not read.
@@ -594,16 +597,23 @@ func (s *MemoryStore) MessagesForChat(chatID string, limit, offset int) []*model
 	if offset < 0 {
 		offset = 0
 	}
-	if offset >= len(ids) {
+	// Newest-first paging: offset counts back from the newest message,
+	// so opening a chat shows the latest 50 and offset=50 loads the
+	// next 50 older ones. The returned slice stays chronological.
+	end := len(ids) - offset
+	if end <= 0 {
 		return []*models.Message{}
 	}
-	end := len(ids)
-	if limit > 0 && offset+limit < end {
-		end = offset + limit
+	start := end - limit
+	if limit <= 0 {
+		start = 0
 	}
-	out := make([]*models.Message, 0, end-offset)
+	if start < 0 {
+		start = 0
+	}
+	out := make([]*models.Message, 0, end-start)
 	now := time.Now().UTC()
-	for _, id := range ids[offset:end] {
+	for _, id := range ids[start:end] {
 		if m, ok := s.messages[id]; ok && m.DeletedAt == nil &&
 			(m.ExpiresAt == nil || m.ExpiresAt.After(now)) {
 			out = append(out, s.withReceipts(m))

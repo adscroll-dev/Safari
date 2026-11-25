@@ -55,6 +55,9 @@ func main() {
 		log.Println("VYRO store: in-memory (data lost on restart; set DATABASE_URL for PostgreSQL)")
 	}
 	hub := ws.NewHub()
+	// A client may only subscribe to rooms for chats they belong to;
+	// a denied subscribe gets an "error" event back.
+	hub.CanJoin = func(userID, chatID string) bool { return s.IsMember(chatID, userID) }
 	h := handlers.New(s, hub, cfg.JWTSecret, cfg.JWTExpiry)
 	// Email verification (v0.7): Gmail API over HTTPS when its OAuth
 	// credentials are set (preferred: Render's free tier blocks

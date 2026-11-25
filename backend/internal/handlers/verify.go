@@ -257,7 +257,7 @@ func (h *Handler) issueToken(w http.ResponseWriter, user *models.User, status in
 		return
 	}
 	middleware.WriteJSON(w, status, map[string]interface{}{
-		"user": user.Public(), "token": token,
+		"user": user.Self(), "token": token,
 	})
 }
 

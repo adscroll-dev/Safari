@@ -199,12 +199,19 @@ func (h *Handler) VotePoll(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		OptionIndexes []int `json:"option_indexes"`
+		// OptionIndex is the singular form: a single-option vote.
+		// Accepted as [OptionIndex]; option_indexes keeps working.
+		OptionIndex *int `json:"option_index"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
+	indexes := req.OptionIndexes
+	if req.OptionIndex != nil {
+		indexes = []int{*req.OptionIndex}
+	}
 	seen := map[int]bool{}
-	for _, i := range req.OptionIndexes {
+	for _, i := range indexes {
 		if i < 0 || i >= len(p.Options) {
 			middleware.WriteError(w, http.StatusBadRequest, "option index out of range")
 			return
@@ -215,11 +222,10 @@ func (h *Handler) VotePoll(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[i] = true
 	}
-	if !p.AllowMultiple && len(req.OptionIndexes) > 1 {
+	if !p.AllowMultiple && len(indexes) > 1 {
 		middleware.WriteError(w, http.StatusBadRequest, "this poll allows only one option")
 		return
 	}
-	indexes := req.OptionIndexes
 	if indexes == nil {
 		indexes = []int{}
 	}

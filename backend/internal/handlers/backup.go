@@ -49,7 +49,7 @@ func (h *Handler) ExportMyData(w http.ResponseWriter, r *http.Request) {
 	lastSeen := h.Store.GetLastSeenVisibility(me)
 	statusPrivacy := h.Store.GetStatusPrivacy(me)
 	middleware.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"user":           user.Public(),
+		"user":           user.Self(),
 		"chats":          out,
 		"blocked":        blocked,
 		"last_seen":      lastSeen,

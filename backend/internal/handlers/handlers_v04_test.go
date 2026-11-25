@@ -23,7 +23,9 @@ func makeDM(t *testing.T, h *Handler, tok, otherID string) string {
 	rec := doJSON(t, h, http.MethodPost, "/api/chats", map[string]interface{}{
 		"type": "dm", "member_ids": []string{otherID},
 	}, tok)
-	if rec.Code != http.StatusCreated {
+	// 201 for a new DM, 200 when the DM with this peer already exists
+	// (dedupe): either way the body is the DM to use.
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
 		t.Fatalf("create DM: status %d body %s", rec.Code, rec.Body.String())
 	}
 	var chat models.Chat

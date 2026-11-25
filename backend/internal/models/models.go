@@ -21,10 +21,12 @@ type User struct {
 	IsOnline     bool      `json:"is_online"`
 }
 
-// PublicUser is the safe view of a user returned by the API.
+// PublicUser is the safe view of a user returned by the API. It
+// deliberately carries NO email address: one user's email must not
+// be visible to (or searchable by) other logged-in users. The
+// requesting user's own email is returned only by Self().
 type PublicUser struct {
 	ID          string    `json:"id"`
-	Email       string    `json:"email"`
 	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	AvatarURL   string    `json:"avatar_url,omitempty"`
@@ -35,10 +37,24 @@ type PublicUser struct {
 
 func (u *User) Public() PublicUser {
 	return PublicUser{
-		ID: u.ID, Email: u.Email, Username: u.Username,
+		ID: u.ID, Username: u.Username,
 		DisplayName: u.DisplayName, AvatarURL: u.AvatarURL, Bio: u.Bio,
 		CreatedAt: u.CreatedAt, IsOnline: u.IsOnline,
 	}
+}
+
+// SelfUser is the requesting user's own profile: the public fields
+// plus their own email address (needed by the app's Settings screen
+// and the change-email flow). It is only ever returned for the
+// authenticated user themself, never for other users.
+type SelfUser struct {
+	PublicUser
+	Email string `json:"email"`
+}
+
+// Self returns the user's own profile view, including their email.
+func (u *User) Self() SelfUser {
+	return SelfUser{PublicUser: u.Public(), Email: u.Email}
 }
 
 // ChatStorage is one row of the storage report (Stage 9): how many
