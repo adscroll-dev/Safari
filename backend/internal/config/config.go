@@ -67,7 +67,7 @@ func Load() Config {
 		RedisURL:                   redisURL(),
 		UploadDir:                  getenv("UPLOAD_DIR", "./uploads"),
 		MaxUploadMB:                maxMB,
-		AllowOrigins:               getenv("CORS_ALLOW_ORIGINS", "http://localhost:3000"),
+		AllowOrigins:               getenv("CORS_ALLOW_ORIGINS", "http://localhost:3000,https://safari-web-l0du.onrender.com"),
 		VAPIDPublicKey:             os.Getenv("VAPID_PUBLIC_KEY"),
 		VAPIDPrivateKey:            os.Getenv("VAPID_PRIVATE_KEY"),
 		VAPIDSubject:               getenv("VAPID_SUBJECT", "mailto:vyro@example.invalid"),
