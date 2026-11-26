@@ -38,30 +38,33 @@ type Apk = {
 // single-emoji reactions, self-DM rejected, WS error events) +
 // download-page sizes/date fixed; ChatGPT review: identity, signing,
 // permissions and native libraries PASS, no confirmed defect.
+// Rebuilt 2026-11-26 — v0.7.15: About shows the real version (was
+// hardcoded 0.7.12); typing indicator shows the display name, not the
+// raw user ID.
 const apks: Apk[] = [
   {
     abi: "arm64-v8a",
-    href: "/downloads/safari-0.7.14-arm64-v8a.apk",
+    href: "/downloads/safari-0.7.15-arm64-v8a.apk",
     size: "35.3 MB",
-    bytes: "35,340,507 bytes",
+    bytes: "35,340,511 bytes",
     sha256:
-      "a5f9c77b8a41f21656d4f97197b60ba837a3214ca563989ad1d8318bfcf4f0ce",
+      "ec36cf632aa550434c41622658067549eb094d268b7159c68e1b1afc65ccba7f",
   },
   {
     abi: "armeabi-v7a",
-    href: "/downloads/safari-0.7.14-armeabi-v7a.apk",
+    href: "/downloads/safari-0.7.15-armeabi-v7a.apk",
     size: "28.5 MB",
-    bytes: "28,467,908 bytes",
+    bytes: "28,467,910 bytes",
     sha256:
-      "079943016e27cb0d3c11017e77480fc59629588787c8227c3936c1ec450f4ffc",
+      "47e2d17df701fcd06cff6b5840eb0d51e4c9df1212811a4b373d34b2c7c6f88f",
   },
   {
     abi: "x86_64",
-    href: "/downloads/safari-0.7.14-x86_64.apk",
+    href: "/downloads/safari-0.7.15-x86_64.apk",
     size: "37.9 MB",
-    bytes: "37,884,895 bytes",
+    bytes: "37,884,888 bytes",
     sha256:
-      "bb14587951f204f5506c099273cc5a9d4e6a02a4386c0d970d23dfa858eb8036",
+      "75ec839a899d768b5ee2157e202a0b5e1a8475ef8b6e7dd02523931aeb1e7c72",
   },
 ];
 
