@@ -35,6 +35,10 @@ import 'share_file.dart';
 import 'theme.dart';
 import 'voice_recorder.dart';
 
+/// App version shown in Settings → About. Bump in this one place per
+/// release (pubspec.yaml version must match).
+const String kSafariVersion = '0.7.14';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Register FCM's background handler before the app starts. Failures
@@ -272,6 +276,18 @@ String normalizeContactQuery(String raw) {
     q = q.substring(0, q.length - 1);
   }
   return q.trim();
+}
+
+/// Resolve a user ID to a display name using the user directory —
+/// the same lookup message sender names and member lists use.
+/// Falls back to the username, then to 'Someone' when the user is
+/// unknown (never shows a raw user ID in the UI).
+String displayNameForUser(
+    String? userId, Map<String, Map<String, dynamic>> usersById) {
+  if (userId == null) return 'Someone';
+  return usersById[userId]?['display_name'] as String? ??
+      usersById[userId]?['username'] as String? ??
+      'Someone';
 }
 
 class AssistantWelcomeContent extends StatelessWidget {
@@ -1558,7 +1574,9 @@ class _HomePageState extends State<HomePage>
       } else if (type == 'typing' &&
           _activeChat != null &&
           ev['chat_id'] == _activeChat!['id']) {
-        setState(() => _typingUser = (ev['user_id'] as String?) ?? 'Someone');
+        // Show the typer's display name, not their raw user ID.
+        setState(() => _typingUser =
+            displayNameForUser(ev['user_id'] as String?, _usersById));
         Future.delayed(const Duration(seconds: 3), () {
           if (mounted) setState(() => _typingUser = '');
         });
@@ -8505,7 +8523,7 @@ class _HomePageState extends State<HomePage>
         header('About'),
         const ListTile(
           leading: Icon(Icons.info_outline),
-          title: Text('Safari 0.7.12 (mobile)'),
+          title: Text('Safari $kSafariVersion (mobile)'),
           subtitle: Text('Go backend · Next.js web · Flutter mobile. '
               'Push notifications on mobile use FCM (Firebase).'),
         ),

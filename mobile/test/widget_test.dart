@@ -230,4 +230,25 @@ void main() {
     expect(normalizeContactQuery('@@'), '');
     expect(normalizeContactQuery('@ liora '), 'liora');
   });
+
+  test('Typing indicator shows a display name, never a raw user ID', () {
+    // Sweep fix: the typing indicator showed the raw user ID
+    // ("1795682073437976846-… is typing…") instead of the name.
+    final usersById = <String, Map<String, dynamic>>{
+      'u-demo-two': {
+        'id': 'u-demo-two',
+        'display_name': 'Demo Two',
+        'username': 'demo_two',
+      },
+      'u-no-name': {
+        'id': 'u-no-name',
+        'username': 'only_username',
+      },
+    };
+    expect(displayNameForUser('u-demo-two', usersById), 'Demo Two');
+    expect(displayNameForUser('u-no-name', usersById), 'only_username');
+    expect(displayNameForUser('u-unknown', usersById), 'Someone');
+    expect(displayNameForUser(null, usersById), 'Someone');
+    expect(displayNameForUser('u-demo-two', {}), 'Someone');
+  });
 }
