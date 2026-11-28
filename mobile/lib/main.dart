@@ -37,7 +37,7 @@ import 'voice_recorder.dart';
 
 /// App version shown in Settings → About. Bump in this one place per
 /// release (pubspec.yaml version must match).
-const String kSafariVersion = '0.7.15';
+const String kSafariVersion = '0.7.16';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

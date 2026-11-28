@@ -1,7 +1,7 @@
 name: vyro
 description: "VYRO — Connect Beyond Limits. Fast, secure, multi-platform messenger."
 publish_to: "none"
-version: 0.7.15+4017
+version: 0.7.16+4018
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

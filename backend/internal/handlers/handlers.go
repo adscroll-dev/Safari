@@ -158,7 +158,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 		storeName = "memory"
 	}
 	middleware.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"status": "ok", "service": "vyro-backend", "version": "0.7.15",
+		"status": "ok", "service": "vyro-backend", "version": "0.7.16",
 		"store": storeName, "fcm": h.fcmStatus(),
 		"time": time.Now().UTC().Format(time.RFC3339),
 	})
