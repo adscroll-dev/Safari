@@ -89,9 +89,9 @@ func (h *Handler) mailerUnavailable(w http.ResponseWriter) {
 }
 
 // issueCode generates a code and stores only its hash before returning.
-// Email delivery is asynchronous so a slow mail server does not delay
-// the response. A failed send is logged; the normal resend cooldown
-// allows the user to request another code.
+// Email delivery is synchronous: the caller only answers "code sent"
+// after the email was actually sent. A failed send is returned so the
+// caller can answer 500 instead of claiming a code was sent.
 func (h *Handler) issueCode(email, purpose string) error {
 	code, err := generateCode()
 	if err != nil {
@@ -105,11 +105,10 @@ func (h *Handler) issueCode(email, purpose string) error {
 	}); err != nil {
 		return err
 	}
-	go func() {
-		if err := h.Mailer.Send(email, "Safari verification code", codeEmailBody(code)); err != nil {
-			log.Printf("verification email send failed for %s (%s): %v", email, purpose, err)
-		}
-	}()
+	if err := h.Mailer.Send(email, "Safari verification code", codeEmailBody(code)); err != nil {
+		log.Printf("verification email send failed for %s (%s): %v", email, purpose, err)
+		return err
+	}
 	return nil
 }
 

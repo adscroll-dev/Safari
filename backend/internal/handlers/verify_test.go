@@ -140,47 +140,41 @@ func TestVerifyHappyPath(t *testing.T) {
 	}
 }
 
-func TestRegisterReturnsBeforeEmailDelivery(t *testing.T) {
+// TestRegisterReturnsErrorWhenEmailSendFails: with synchronous delivery
+// (0.7.16 honest code_sent fix), a failed send must answer 500 — the
+// client must learn the code was never sent instead of being told
+// code_sent. The code row is still stored (a resend can follow once
+// the mailer recovers), but no code_sent is claimed.
+func TestRegisterReturnsErrorWhenEmailSendFails(t *testing.T) {
 	h := newTestHandler()
-	mailer := &blockingMailer{
-		started: make(chan struct{}),
-		release: make(chan struct{}),
-	}
-	h.Mailer = mailer
-	defer close(mailer.release)
+	h.Mailer = &failingMailer{}
 
-	result := make(chan struct {
-		code int
-		body string
-	}, 1)
-	go func() {
-		rec := doJSON(t, h, http.MethodPost, "/api/auth/register", map[string]string{
-			"email":        "fast-register@example.com",
-			"password":     "password-123",
-			"display_name": "Fast Register",
-		}, "")
-		result <- struct {
-			code int
-			body string
-		}{code: rec.Code, body: rec.Body.String()}
-	}()
-
-	select {
-	case response := <-result:
-		if response.code != http.StatusCreated {
-			t.Fatalf("register: expected 201, got %d %s", response.code, response.body)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("register waited for email delivery")
+	rec := doJSON(t, h, http.MethodPost, "/api/auth/register", map[string]string{
+		"email":        "fail-send@example.com",
+		"password":     "password-123",
+		"display_name": "Fail Send",
+	}, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("register with failing mailer: expected 500, got %d %s", rec.Code, rec.Body.String())
 	}
-	select {
-	case <-mailer.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("email delivery was not started")
+	if strings.Contains(rec.Body.String(), "code_sent") {
+		t.Fatalf("failed send must not claim code_sent, got %s", rec.Body.String())
 	}
-	row, err := h.Store.GetEmailCode("fast-register@example.com", purposeRegister)
-	if err != nil || len(row.CodeHash) != 64 {
-		t.Fatalf("verification code hash should be saved before delivery: row=%+v err=%v", row, err)
+	if !strings.Contains(rec.Body.String(), "could not send verification email") {
+		t.Fatalf("failed send must explain the email was not sent, got %s", rec.Body.String())
+	}
+	// A working mailer still gets code_sent (synchronous send, success path).
+	h.Mailer = newFakeMailer()
+	rec = doJSON(t, h, http.MethodPost, "/api/auth/register", map[string]string{
+		"email":        "fail-send@example.com",
+		"password":     "password-123",
+		"display_name": "Fail Send",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register after mailer recovered: expected 201, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "code_sent") {
+		t.Fatalf("successful send must still claim code_sent, got %s", rec.Body.String())
 	}
 }
 
