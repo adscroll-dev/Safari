@@ -133,8 +133,14 @@ func (h *Handler) Presence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	online, lastSeen := h.Store.GetPresence(id)
+	// A zero time means "never seen" (no presence record): report it
+	// as null, not as the nonsense date 0001-01-01.
+	var lastSeenOut interface{}
+	if !lastSeen.IsZero() {
+		lastSeenOut = lastSeen
+	}
 	middleware.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"user_id": id, "is_online": online, "last_seen_at": lastSeen,
+		"user_id": id, "is_online": online, "last_seen_at": lastSeenOut,
 	})
 }
 

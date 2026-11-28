@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,6 +66,35 @@ class VyroApp extends StatefulWidget {
   State<VyroApp> createState() => _VyroAppState();
 }
 
+/// One entry of the in-app language picker. English, Persian and
+/// Arabic have full app-string translations; the other eight use
+/// Flutter's own Material/Cupertino translations and fall back to
+/// English for Safari's own strings — the picker says so honestly
+/// instead of promising a translation that does not exist.
+class _AppLanguage {
+  const _AppLanguage(this.code, this.nativeName, this.englishName,
+      {this.translated = false});
+  final String code;
+  final String nativeName;
+  final String englishName;
+  final bool translated;
+}
+
+/// The 11 languages of the Safari website, in the same order.
+const _appLanguages = <_AppLanguage>[
+  _AppLanguage('en', 'English', 'English', translated: true),
+  _AppLanguage('fa', 'فارسی', 'Persian', translated: true),
+  _AppLanguage('ar', 'العربية', 'Arabic', translated: true),
+  _AppLanguage('ur', 'اردو', 'Urdu'),
+  _AppLanguage('tr', 'Türkçe', 'Turkish'),
+  _AppLanguage('ru', 'Русский', 'Russian'),
+  _AppLanguage('es', 'Español', 'Spanish'),
+  _AppLanguage('fr', 'Français', 'French'),
+  _AppLanguage('de', 'Deutsch', 'German'),
+  _AppLanguage('hi', 'हिन्दी', 'Hindi'),
+  _AppLanguage('ps', 'پښتو', 'Pashto'),
+];
+
 class _VyroAppState extends State<VyroApp> {
   ThemeMode _mode = ThemeMode.system;
   // English is the default language for new users (user rule).
@@ -80,7 +110,7 @@ class _VyroAppState extends State<VyroApp> {
   Future<void> _loadLocale() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('vyro_lang');
-    if (mounted && ['fa', 'en', 'ar'].contains(saved)) {
+    if (mounted && _appLanguages.any((l) => l.code == saved)) {
       setState(() => _locale = Locale(saved!));
     }
   }
@@ -100,7 +130,9 @@ class _VyroAppState extends State<VyroApp> {
       theme: vyroLightTheme(),
       darkTheme: vyroDarkTheme(),
       locale: _locale,
-      supportedLocales: const [Locale('en'), Locale('fa'), Locale('ar')],
+      supportedLocales: [
+        for (final l in _appLanguages) Locale(l.code),
+      ],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -109,11 +141,7 @@ class _VyroAppState extends State<VyroApp> {
       home: HomePage(
         onToggleTheme: () => setState(() =>
             _mode = _mode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark),
-        onToggleLang: () => _setLocale(switch (_locale.languageCode) {
-          'en' => const Locale('fa'),
-          'fa' => const Locale('ar'),
-          _ => const Locale('en'),
-        }),
+        onPickLanguage: _setLocale,
       ),
     );
   }
@@ -202,9 +230,9 @@ class _OrbitRingPainter extends CustomPainter {
 
 class HomePage extends StatefulWidget {
   const HomePage(
-      {super.key, required this.onToggleTheme, required this.onToggleLang});
+      {super.key, required this.onToggleTheme, required this.onPickLanguage});
   final VoidCallback onToggleTheme;
-  final VoidCallback onToggleLang;
+  final void Function(Locale locale) onPickLanguage;
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -464,6 +492,47 @@ class ChatSearchCapsule extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// Safari time label for a DateTime (Stage 3): HH:MM today,
+/// "Yesterday", weekday, or dd/MM/yyyy — same rules as the chat list.
+/// Pure (optional [now] for tests); [_HomePageState._callTimeLabel]
+/// delegates to this.
+String safariTimeLabel(DateTime t, {DateTime? now}) {
+  final ref = now ?? DateTime.now();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final day = DateTime(t.year, t.month, t.day);
+  final hhmm =
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  if (day == today) return hhmm;
+  if (day == today.subtract(const Duration(days: 1))) {
+    return 'Yesterday';
+  }
+  if (today.difference(day).inDays < 7) {
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return weekdays[t.weekday - 1];
+  }
+  return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')}/${t.year}';
+}
+
+/// "last seen" subtitle for a DM header. A null time, a zero time, or
+/// any pre-2020 date means the user has never been seen (no presence
+/// record — the server stores a zero timestamp for that): it renders
+/// as no subtitle at all, never as the nonsense date "last seen
+/// 01/01/01". Dates over a week old use a short 2-digit year so the
+/// full date fits the narrow header column. Pure (optional [now] for
+/// tests); [_HomePageState._presenceSubtitle] delegates to this.
+String formatLastSeenSubtitle(DateTime? time, {DateTime? now}) {
+  if (time == null || time.year < 2020) return '';
+  final ref = now ?? DateTime.now();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final day = DateTime(time.year, time.month, time.day);
+  if (today.difference(day).inDays >= 7) {
+    final d =
+        '${time.day.toString().padLeft(2, '0')}/${time.month.toString().padLeft(2, '0')}/${(time.year % 100).toString().padLeft(2, '0')}';
+    return 'last seen $d';
+  }
+  return 'last seen ${safariTimeLabel(time, now: ref)}';
 }
 
 class _HomePageState extends State<HomePage>
@@ -3092,11 +3161,15 @@ class _HomePageState extends State<HomePage>
   }
 
   /// Send a photo from the gallery (compressed first — Data Saver).
-  Future<void> _sendPhoto() async {
+  Future<void> _sendPhoto() => _sendPhotoFrom(ImageSource.gallery);
+
+  /// Send a photo from [source] (gallery or camera), compressed
+  /// first — Data Saver.
+  Future<void> _sendPhotoFrom(ImageSource source) async {
     if (_activeChat == null) return;
     final picker = ImagePicker();
     final picked =
-        await picker.pickImage(source: ImageSource.gallery, maxWidth: 1920);
+        await picker.pickImage(source: source, maxWidth: 1920);
     if (picked == null) return;
     try {
       final bytes = await picked.readAsBytes();
@@ -3104,6 +3177,51 @@ class _HomePageState extends State<HomePage>
       final up = await _api.uploadFile(compressed,
           'photo-${DateTime.now().millisecondsSinceEpoch}.jpg', 'image/jpeg');
       final msg = await _api.sendMediaMessage(_activeChat!['id'] as String, up);
+      setState(() => _messages = [..._messages, msg]);
+    } catch (e) {
+      setState(() => _error = e.toString());
+    }
+  }
+
+  /// MIME type for a picked file, by extension. Unknown types are
+  /// sent as generic binary — the server stores them as-is.
+  String _mimeForFile(String name) {
+    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    return switch (ext) {
+      'pdf' => 'application/pdf',
+      'doc' => 'application/msword',
+      'docx' =>
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls' => 'application/vnd.ms-excel',
+      'xlsx' =>
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt' => 'application/vnd.ms-powerpoint',
+      'pptx' =>
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'txt' => 'text/plain',
+      'zip' => 'application/zip',
+      'mp3' => 'audio/mpeg',
+      'mp4' => 'video/mp4',
+      'apk' => 'application/vnd.android.package-archive',
+      _ => 'application/octet-stream',
+    };
+  }
+
+  /// Send a document/file (any type): pick with the system picker,
+  /// upload as-is (files are not photos — no compression), send as a
+  /// 'file' message the chat already renders.
+  Future<void> _sendFile() async {
+    if (_activeChat == null) return;
+    final result = await FilePicker.pickFiles(withData: true);
+    if (result == null || result.files.isEmpty) return;
+    final picked = result.files.first;
+    final bytes = picked.bytes;
+    if (bytes == null) return;
+    try {
+      final up = await _api.uploadFile(
+          bytes, picked.name, _mimeForFile(picked.name));
+      final msg = await _api.sendMediaMessage(_activeChat!['id'] as String, up,
+          kind: 'file');
       setState(() => _messages = [..._messages, msg]);
     } catch (e) {
       setState(() => _error = e.toString());
@@ -4248,16 +4366,61 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Language picker pill (English default, فارسی second).
-  Widget _authLangPill(bool isFa) {
-    return PopupMenuButton<String>(
-      onSelected: (code) {
-        if ((code == 'fa') != isFa) widget.onToggleLang();
-      },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'en', child: Text('English')),
-        PopupMenuItem(value: 'fa', child: Text('فارسی')),
-      ],
+  /// Language picker: a real list of all 11 languages with the
+  /// current one marked — no more blind cycling en → fa → ar with no
+  /// label of what changed. Languages without full app-string
+  /// translations are marked "App text in English" so the picker
+  /// never promises a translation that does not exist.
+  Future<void> _showLanguagePicker() async {
+    final current = Localizations.localeOf(context).languageCode;
+    final picked = await showDialog<String>(
+      context: context,
+      // AlertDialog + scrollable content: 11 languages do not fit
+      // on a short screen in a fixed SimpleDialog.
+      builder: (context) => AlertDialog(
+        title: const Text('Language'),
+        contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final lang in _appLanguages)
+                ListTile(
+                  title: Text(lang.nativeName,
+                      style: const TextStyle(fontSize: 16)),
+                  subtitle: Text(
+                    lang.translated
+                        ? lang.englishName
+                        : '${lang.englishName} — app text in English',
+                    style:
+                        const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  trailing: lang.code == current
+                      ? const Icon(Icons.check, color: Color(0xFF00A884))
+                      : null,
+                  onTap: () => Navigator.pop(context, lang.code),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null && picked != current) {
+      widget.onPickLanguage(Locale(picked));
+    }
+  }
+
+  /// Language picker pill: shows the current language's own name and
+  /// opens the full 11-language picker.
+  Widget _authLangPill() {
+    final code = Localizations.localeOf(context).languageCode;
+    final current = _appLanguages.firstWhere(
+      (l) => l.code == code,
+      orElse: () => _appLanguages.first,
+    );
+    return InkWell(
+      onTap: _showLanguagePicker,
+      borderRadius: BorderRadius.circular(999),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
@@ -4270,7 +4433,7 @@ class _HomePageState extends State<HomePage>
           children: [
             const Icon(Icons.language, size: 18, color: Colors.white),
             const SizedBox(width: 6),
-            Text(isFa ? 'فارسی' : 'English',
+            Text(current.nativeName,
                 style: const TextStyle(
                     color: Colors.white, fontWeight: FontWeight.w700)),
             const SizedBox(width: 2),
@@ -4420,7 +4583,7 @@ class _HomePageState extends State<HomePage>
               children: [
                 Align(
                     alignment: AlignmentDirectional.centerEnd,
-                    child: _authLangPill(isFa)),
+                    child: _authLangPill()),
                 const SizedBox(height: 28),
                 const Icon(Icons.mark_email_read_outlined,
                     size: 64, color: Colors.white),
@@ -4507,7 +4670,7 @@ class _HomePageState extends State<HomePage>
               children: [
                 Align(
                     alignment: AlignmentDirectional.centerEnd,
-                    child: _authLangPill(isFa)),
+                    child: _authLangPill()),
                 const SizedBox(height: 20),
                 _authLogoHeader(isFa: isFa),
                 const SizedBox(height: 28),
@@ -4537,12 +4700,17 @@ class _HomePageState extends State<HomePage>
                     label: 'Password',
                     icon: Icons.lock_outline,
                     obscureText: _obscurePassword,
-                    suffix: IconButton(
-                      icon: Icon(_obscurePassword
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined),
-                      onPressed: () =>
-                          setState(() => _obscurePassword = !_obscurePassword),
+                    // The eye toggle is excluded from Tab order: Tab
+                    // goes password field -> Create account / Log in
+                    // button. The toggle stays tappable/clickable.
+                    suffix: ExcludeFocus(
+                      child: IconButton(
+                        icon: Icon(_obscurePassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined),
+                        onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -4832,7 +5000,7 @@ class _HomePageState extends State<HomePage>
               widget.onToggleTheme();
               break;
             case 'lang':
-              widget.onToggleLang();
+              _showLanguagePicker();
               break;
             case 'assistant':
               _showAssistant();
@@ -5002,6 +5170,9 @@ class _HomePageState extends State<HomePage>
               case 'scheduled':
                 _showScheduled();
                 break;
+              case 'ttl':
+                _showDisappearingMessagesDialog();
+                break;
               case 'e2ee':
                 await _setE2eeEnabled(chat['id'] as String, !isE2ee);
                 break;
@@ -5054,10 +5225,22 @@ class _HomePageState extends State<HomePage>
             const PopupMenuItem(
                 value: 'scheduled', child: Text('Scheduled messages')),
             PopupMenuItem(
+              value: 'ttl',
+              child: Text(_ttlSeconds == 0
+                  ? 'Disappearing messages: off'
+                  : 'Disappearing messages: ${_ttlSeconds >= 86400 ? '1 day' : _ttlSeconds >= 3600 ? '1 hour' : '1 minute'}'),
+            ),
+            PopupMenuItem(
               value: 'e2ee',
+              // Honest and explicit: E2EE is a real per-chat toggle
+              // (X3DH + Double Ratchet, keys on this device); new
+              // chats start with it off. The old terse "E2EE off"
+              // read like a defect.
               child: Row(
                 children: [
-                  Text(isE2ee ? 'E2EE on' : 'E2EE off'),
+                  Text(isE2ee
+                      ? 'End-to-end encryption: on'
+                      : 'End-to-end encryption: off'),
                   const SizedBox(width: 8),
                   Icon(isE2ee ? Icons.lock : Icons.lock_open, size: 16),
                 ],
@@ -5092,22 +5275,14 @@ class _HomePageState extends State<HomePage>
     return '';
   }
 
-  String _presenceSubtitle(String? raw) {
-    final time = _parseTime(raw);
-    if (time == null) return '';
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(time.year, time.month, time.day);
-    // Dates over a week old use a short 2-digit year: the full
-    // "last seen 01/01/2026" is too long for the narrow DM header
-    // column and was clipped to "last seen 01/01/1".
-    if (today.difference(day).inDays >= 7) {
-      final d =
-          '${time.day.toString().padLeft(2, '0')}/${time.month.toString().padLeft(2, '0')}/${(time.year % 100).toString().padLeft(2, '0')}';
-      return 'last seen $d';
-    }
-    return 'last seen ${_callTimeLabel(time)}';
-  }
+  /// "last seen" subtitle for a DM header (pure, so it is unit-tested).
+  /// A zero/epoch timestamp means the user has never been seen (no
+  /// presence record): it renders as no subtitle at all, never as the
+  /// nonsense date "last seen 01/01/01" the zero time used to produce.
+  /// Dates over a week old use a short 2-digit year so the full date
+  /// fits the narrow header column.
+  String _presenceSubtitle(String? raw) =>
+      formatLastSeenSubtitle(_parseTime(raw));
 
   /// @username of the other member of a DM (chat header subtitle).
   String _peerUsername(Map<String, dynamic> chat) {
@@ -7768,22 +7943,8 @@ class _HomePageState extends State<HomePage>
 
   /// Safari time label for a DateTime (Stage 3): HH:MM today,
   /// "Yesterday", weekday, or dd/MM/yyyy — same rules as the chat list.
-  String _callTimeLabel(DateTime t) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(t.year, t.month, t.day);
-    final hhmm =
-        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    if (day == today) return hhmm;
-    if (day == today.subtract(const Duration(days: 1))) {
-      return 'Yesterday';
-    }
-    if (today.difference(day).inDays < 7) {
-      const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      return weekdays[t.weekday - 1];
-    }
-    return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')}/${t.year}';
-  }
+  /// Delegates to the pure top-level [safariTimeLabel] (unit-tested).
+  String _callTimeLabel(DateTime t) => safariTimeLabel(t);
 
   DateTime? _parseTime(String? iso) {
     if (iso == null || iso.isEmpty) return null;
@@ -8101,18 +8262,22 @@ class _HomePageState extends State<HomePage>
     final hasPin = _chatLock?.hasPin == true;
     showModalBottomSheet(
       context: context,
+      // Scrollable so the sheet can never be cut off at the bottom
+      // (the live audit found Archive as the last visible row with
+      // more items possibly hidden below).
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                _chatTitle(chat),
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  _chatTitle(chat),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-            ),
             ListTile(
               leading: const Icon(Icons.folder_outlined),
               title: const Text('Move to folder'),
@@ -8172,7 +8337,8 @@ class _HomePageState extends State<HomePage>
                 await _refreshChats();
               },
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -8275,6 +8441,29 @@ class _HomePageState extends State<HomePage>
             },
           ),
         );
+    // A privacy radio row whose WHOLE row is tappable (circle, title
+    // and description all toggle the setting). RadioListTile's own
+    // tap target proved unreliable in the live audit: taps on the
+    // circle/title did nothing and only the description toggled.
+    Widget privacyRadioRow({
+      required String title,
+      required String subtitle,
+      required String value,
+      required String? groupValue,
+      required void Function(String) onSelect,
+    }) =>
+        ListTile(
+          leading: Radio<String>(
+            value: value,
+            groupValue: groupValue,
+            onChanged: (v) {
+              if (v != null) onSelect(v);
+            },
+          ),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          onTap: () => onSelect(value),
+        );
     return ListView(
       children: [
         ListTile(
@@ -8283,9 +8472,22 @@ class _HomePageState extends State<HomePage>
             myName,
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
-          subtitle: Text(
-            '@$myUsername${myEmail.isEmpty ? '' : ' · $myEmail'}${(_user?['bio'] as String?)?.isNotEmpty == true ? '\n${_user?['bio']}' : ''}',
-            style: TextStyle(fontSize: 13, color: secondary),
+          // Username, email and bio on separate lines — the old
+          // single-line "'@user · email'" wrapped mid-separator and
+          // left a dangling "·" at the end of the first line.
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('@$myUsername',
+                  style: TextStyle(fontSize: 13, color: secondary)),
+              if (myEmail.isNotEmpty)
+                Text(myEmail,
+                    style: TextStyle(fontSize: 13, color: secondary)),
+              if ((_user?['bio'] as String?)?.isNotEmpty == true)
+                Text(_user?['bio'] as String,
+                    style: TextStyle(fontSize: 13, color: secondary)),
+            ],
           ),
           // Stage 7: tap my profile to edit name, about and photo.
           onTap: _editProfile,
@@ -8304,6 +8506,15 @@ class _HomePageState extends State<HomePage>
           subtitle: Text(_user?['email'] as String? ?? ''),
           onTap: _changeEmail,
         ),
+        ListTile(
+          leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
+          title: const Text('Delete my account',
+              style: TextStyle(color: Colors.red)),
+          subtitle: const Text('Permanently delete your account, messages, '
+              'groups, stories and call history.'),
+          onTap: _deleteAccount,
+        ),
+        header('Privacy'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
@@ -8312,25 +8523,19 @@ class _HomePageState extends State<HomePage>
             style: TextStyle(fontSize: 13, color: secondary),
           ),
         ),
-        RadioListTile<String>(
-          title: const Text('Everyone'),
-          subtitle:
-              const Text('Anyone can see your online status and last seen.'),
+        privacyRadioRow(
+          title: 'Everyone',
+          subtitle: 'Anyone can see your online status and last seen.',
           value: 'everyone',
           groupValue: _lastSeenVisibility,
-          onChanged: (v) {
-            if (v != null) _setLastSeenVisibility(v);
-          },
+          onSelect: _setLastSeenVisibility,
         ),
-        RadioListTile<String>(
-          title: const Text('Nobody'),
-          subtitle:
-              const Text('Nobody can see your online status or last seen.'),
+        privacyRadioRow(
+          title: 'Nobody',
+          subtitle: 'Nobody can see your online status or last seen.',
           value: 'nobody',
           groupValue: _lastSeenVisibility,
-          onChanged: (v) {
-            if (v != null) _setLastSeenVisibility(v);
-          },
+          onSelect: _setLastSeenVisibility,
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -8340,25 +8545,20 @@ class _HomePageState extends State<HomePage>
             style: TextStyle(fontSize: 13, color: secondary),
           ),
         ),
-        RadioListTile<String>(
-          title: const Text('Everyone can see my status'),
-          subtitle: const Text('Anyone can see your status updates.'),
+        privacyRadioRow(
+          title: 'Everyone can see my status',
+          subtitle: 'Anyone can see your status updates.',
           value: 'everyone',
           groupValue: _statusPrivacy,
-          onChanged: (v) {
-            if (v != null) _setStatusPrivacy(v);
-          },
+          onSelect: _setStatusPrivacy,
         ),
-        RadioListTile<String>(
-          title: const Text('Nobody can see my status'),
-          subtitle: const Text('Nobody can see your status updates.'),
+        privacyRadioRow(
+          title: 'Nobody can see my status',
+          subtitle: 'Nobody can see your status updates.',
           value: 'nobody',
           groupValue: _statusPrivacy,
-          onChanged: (v) {
-            if (v != null) _setStatusPrivacy(v);
-          },
+          onSelect: _setStatusPrivacy,
         ),
-        header('Privacy'),
         SwitchListTile(
           title: const Text('Read receipts'),
           subtitle: const Text('When off, you send no blue ticks and see '
@@ -8393,14 +8593,6 @@ class _HomePageState extends State<HomePage>
               : '${_blockedUserIds.length} blocked'),
           trailing: const Icon(Icons.chevron_right),
           onTap: _showBlockedContacts,
-        ),
-        ListTile(
-          leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
-          title: const Text('Delete my account',
-              style: TextStyle(color: Colors.red)),
-          subtitle: const Text('Permanently delete your account, messages, '
-              'groups, stories and call history.'),
-          onTap: _deleteAccount,
         ),
         header('Notifications'),
         SwitchListTile(
@@ -8439,31 +8631,6 @@ class _HomePageState extends State<HomePage>
               size: 28),
           onTap: _showWallpaperPicker,
         ),
-        ListTile(
-          leading: const Icon(Icons.lock_outlined),
-          title: Text(_chatLock?.hasPin == true
-              ? 'Change chat lock PIN'
-              : 'Set chat lock PIN'),
-          subtitle: Text(_chatLock?.hasPin == true
-              ? '${_chatLock?.lockedChatIds().length ?? 0} chat(s) locked'
-              : 'Lock individual chats with a 4-8 digit PIN.'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _setChatPin,
-        ),
-        if (_chatLock?.hasPin == true)
-          ListTile(
-            leading: const Icon(Icons.lock_open_outlined),
-            title: const Text('Remove chat lock PIN'),
-            subtitle: const Text('Unlocks every chat and removes the PIN.'),
-            onTap: () async {
-              final ok = await _askPin('Enter PIN to remove the lock');
-              if (ok == true) {
-                await _chatLock?.removePin();
-                _unlockedThisSession.clear();
-                if (mounted) setState(() {});
-              }
-            },
-          ),
         header('Storage and data'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -8531,8 +8698,7 @@ class _HomePageState extends State<HomePage>
           leading: const Icon(Icons.lock_outline),
           title: const Text('End-to-end encryption'),
           subtitle: Text(_e2ee?.isReady == true
-              ? 'Ready on this device (device $_deviceId). Private keys '
-                  'never leave the device.'
+              ? 'Ready on this device. Private keys never leave the device.'
               : 'Not set up yet — log in to generate keys.'),
         ),
         ListTile(
@@ -8543,6 +8709,33 @@ class _HomePageState extends State<HomePage>
               : 'Off — set a PIN to lock Safari when it goes to the background.'),
           onTap: _showAppLockSettings,
         ),
+        // Chat lock lives here under Security (it is a lock, not a
+        // chat-display setting) — it used to sit under Chats.
+        ListTile(
+          leading: const Icon(Icons.lock_outlined),
+          title: Text(_chatLock?.hasPin == true
+              ? 'Change chat lock PIN'
+              : 'Set chat lock PIN'),
+          subtitle: Text(_chatLock?.hasPin == true
+              ? '${_chatLock?.lockedChatIds().length ?? 0} chat(s) locked'
+              : 'Lock individual chats with a 4-8 digit PIN.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _setChatPin,
+        ),
+        if (_chatLock?.hasPin == true)
+          ListTile(
+            leading: const Icon(Icons.lock_open_outlined),
+            title: const Text('Remove chat lock PIN'),
+            subtitle: const Text('Unlocks every chat and removes the PIN.'),
+            onTap: () async {
+              final ok = await _askPin('Enter PIN to remove the lock');
+              if (ok == true) {
+                await _chatLock?.removePin();
+                _unlockedThisSession.clear();
+                if (mounted) setState(() {});
+              }
+            },
+          ),
         const ListTile(
           leading: Icon(Icons.shield_outlined),
           title: Text('Anti-spam'),
@@ -10158,86 +10351,101 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  /// Disappearing-messages picker (off / 1 minute / 1 hour / 1 day).
+  /// Lives in the DM ⋮ menu — it is a chat setting, not an attachment,
+  /// so it no longer sits in the attach sheet.
+  void _showDisappearingMessagesDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Disappearing messages'),
+        children: [0, 60, 3600, 86400]
+            .map((v) => SimpleDialogOption(
+                  onPressed: () {
+                    setState(() => _ttlSeconds = v);
+                    Navigator.pop(context);
+                  },
+                  child: Text(v == 0
+                      ? 'Off'
+                      : v == 60
+                          ? '1 minute'
+                          : v == 3600
+                              ? '1 hour'
+                              : '1 day'),
+                ))
+            .toList(),
+      ),
+    );
+  }
+
   void _showAttachSheet() {
     showModalBottomSheet(
       context: context,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_outlined),
-              title: const Text('Send photo (compressed)'),
-              onTap: () {
-                Navigator.pop(context);
-                _sendPhoto();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.location_on_outlined),
-              title: const Text('Share location'),
-              onTap: () {
-                Navigator.pop(context);
-                _shareLocation();
-              },
-            ),
-            // Stage 1: share a Safari user as a contact card.
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Share contact'),
-              onTap: () {
-                Navigator.pop(context);
-                _showContactPicker();
-              },
-            ),
-            // Stage 4: create a poll in this chat.
-            ListTile(
-              leading: const Icon(Icons.bar_chart_outlined),
-              title: const Text('Poll'),
-              onTap: () {
-                Navigator.pop(context);
-                _showPollComposer();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.schedule_outlined),
-              title: const Text('Schedule message'),
-              onTap: () {
-                Navigator.pop(context);
-                _scheduleDraft();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.timer_outlined),
-              title: Text(_ttlSeconds == 0
-                  ? 'Disappearing messages: off'
-                  : 'Disappearing messages: ${_ttlSeconds >= 86400 ? '1 day' : _ttlSeconds >= 3600 ? '1 hour' : '1 minute'}'),
-              onTap: () {
-                Navigator.pop(context);
-                showDialog(
-                  context: context,
-                  builder: (context) => SimpleDialog(
-                    title: const Text('Disappearing messages'),
-                    children: [0, 60, 3600, 86400]
-                        .map((v) => SimpleDialogOption(
-                              onPressed: () {
-                                setState(() => _ttlSeconds = v);
-                                Navigator.pop(context);
-                              },
-                              child: Text(v == 0
-                                  ? 'Off'
-                                  : v == 60
-                                      ? '1 minute'
-                                      : v == 3600
-                                          ? '1 hour'
-                                          : '1 day'),
-                            ))
-                        .toList(),
-                  ),
-                );
-              },
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_outlined),
+                title: const Text('Send photo (compressed)'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _sendPhoto();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Take photo'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _sendPhotoFrom(ImageSource.camera);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.attach_file_outlined),
+                title: const Text('Send file'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _sendFile();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.location_on_outlined),
+                title: const Text('Share location'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _shareLocation();
+                },
+              ),
+              // Stage 1: share a Safari user as a contact card.
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: const Text('Share contact'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _showContactPicker();
+                },
+              ),
+              // Stage 4: create a poll in this chat.
+              ListTile(
+                leading: const Icon(Icons.bar_chart_outlined),
+                title: const Text('Poll'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _showPollComposer();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.schedule_outlined),
+                title: const Text('Schedule message'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _scheduleDraft();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );

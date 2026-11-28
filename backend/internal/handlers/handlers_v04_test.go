@@ -101,11 +101,17 @@ func TestV04Receipts(t *testing.T) {
 		t.Fatalf("presence: %d %s", rec.Code, rec.Body.String())
 	}
 	var pres struct {
-		Online bool `json:"online"`
+		Online    bool    `json:"online"`
+		LastSeen  *string `json:"last_seen_at"`
 	}
 	mustDecode(t, rec, &pres)
 	if pres.Online {
 		t.Fatalf("presence online = true, want false (no live WS connection)")
+	}
+	// Bob never connected, so he has no presence record: last_seen_at
+	// must be null — never the nonsense zero date 0001-01-01.
+	if pres.LastSeen != nil {
+		t.Fatalf("presence last_seen_at = %q, want null (never seen)", *pres.LastSeen)
 	}
 }
 

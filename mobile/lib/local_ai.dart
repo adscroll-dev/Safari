@@ -297,23 +297,22 @@ Translation translateLocal(String text, AiLang to) {
     final re = RegExp(RegExp.escape(p), caseSensitive: false);
     out = out.replaceAll(re, dict[p]!);
   }
-  final words = out.split(RegExp(r'(\s+)', caseSensitive: false));
-  final translated = words.map((w) {
-    if (!RegExp(r'\S', caseSensitive: false).hasMatch(w)) return w;
-    final m = RegExp(
-            r'^([^A-Za-z\u0600-\u06FF]*)([A-Za-z\u0600-\u06FF]+)([^A-Za-z\u0600-\u06FF]*)$')
-        .firstMatch(w);
-    if (m == null) return w;
-    final pre = m.group(1)!;
-    final core = m.group(2)!;
-    final post = m.group(3)!;
-    final key = to == AiLang.fa ? core.toLowerCase() : core;
-    final hit = dict[key];
-    if (hit != null && hit.isNotEmpty) {
-      return pre + hit + post;
-    }
-    return w;
-  }).join('');
+  // Translate letter-runs in place, leaving every other character
+  // (spaces, punctuation, digits, newlines) exactly where it was.
+  // The old code split on whitespace and joined with '' — Dart's
+  // split drops the separators, so "Hello from the web test" came
+  // out glued as "سلامازthewebtest".
+  final translated = out.splitMapJoin(
+    RegExp(r'[A-Za-z\u0600-\u06FF]+'),
+    onMatch: (m) {
+      final core = m.group(0)!;
+      final key = to == AiLang.fa ? core.toLowerCase() : core;
+      final hit = dict[key];
+      if (hit != null && hit.isNotEmpty) return hit;
+      return core;
+    },
+    onNonMatch: (s) => s,
+  );
   // Coverage is measured on the ORIGINAL text: words inside a matched
   // phrase count as known, otherwise a word counts if it is in the
   // dictionary. (Phrase replacement turns words into the other

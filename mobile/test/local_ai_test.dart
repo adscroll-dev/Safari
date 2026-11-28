@@ -65,6 +65,22 @@ void main() {
     expect(back.text, contains('friend'));
   });
 
+  test('Translation keeps the spaces between words', () {
+    // Regression: the old split-on-whitespace + join('') glued the
+    // output — "Hello from the live web test — Safari 0.7.15" came
+    // out as "سلامازthewebtest—Safari0.7.15".
+    final tr = translateLocal(
+        'Hello from the live web test — Safari 0.7.15', AiLang.fa);
+    expect(tr.text, 'سلام از the live web test — Safari 0.7.15');
+    expect(tr.knownWords, 2);
+    expect(tr.totalWords, 9);
+    // Multiple spaces, newlines and punctuation survive untouched.
+    final spaced = translateLocal('Hello   world\nnew line', AiLang.fa);
+    expect(spaced.text, 'سلام   world\nجدید line');
+    final punct = translateLocal('Hello, world! (test) 0.7.15', AiLang.fa);
+    expect(punct.text, 'سلام, world! (test) 0.7.15');
+  });
+
   test('Smart replies match the last message', () {
     expect(smartReplies('hello', AiLang.en).first, contains('Hello'));
     expect(smartReplies('how are you?', AiLang.en).first, contains("I'm good"));
