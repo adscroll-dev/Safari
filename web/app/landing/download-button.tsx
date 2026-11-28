@@ -41,30 +41,33 @@ type Apk = {
 // Rebuilt 2026-11-26 — v0.7.15: About shows the real version (was
 // hardcoded 0.7.12); typing indicator shows the display name, not the
 // raw user ID.
+// Rebuilt 2026-11-28 — v0.7.16: honest code_sent (code really sends
+// before the app says sent); code auto-submits at 6 digits; code field
+// digits-only; full last-seen date in DM headers.
 const apks: Apk[] = [
   {
     abi: "arm64-v8a",
-    href: "/downloads/safari-0.7.15-arm64-v8a.apk",
+    href: "/downloads/safari-0.7.16-arm64-v8a.apk",
     size: "35.3 MB",
-    bytes: "35,340,511 bytes",
+    bytes: "35,340,504 bytes",
     sha256:
-      "ec36cf632aa550434c41622658067549eb094d268b7159c68e1b1afc65ccba7f",
+      "b79b337a1c4e1aa325db8b5f0a10d159020e0c7ae84363668ff0a82c9b5727a5",
   },
   {
     abi: "armeabi-v7a",
-    href: "/downloads/safari-0.7.15-armeabi-v7a.apk",
+    href: "/downloads/safari-0.7.16-armeabi-v7a.apk",
     size: "28.5 MB",
-    bytes: "28,467,910 bytes",
+    bytes: "28,467,919 bytes",
     sha256:
-      "47e2d17df701fcd06cff6b5840eb0d51e4c9df1212811a4b373d34b2c7c6f88f",
+      "961c774906e91a2d01f33184a4f32800d7d6c2f44dc355469f56946e1a0f4951",
   },
   {
     abi: "x86_64",
-    href: "/downloads/safari-0.7.15-x86_64.apk",
+    href: "/downloads/safari-0.7.16-x86_64.apk",
     size: "37.9 MB",
-    bytes: "37,884,888 bytes",
+    bytes: "37,884,886 bytes",
     sha256:
-      "75ec839a899d768b5ee2157e202a0b5e1a8475ef8b6e7dd02523931aeb1e7c72",
+      "c4d8a394b6bd623db47254bcc1069e739acd301bfb015cde6d20417fd867bad9",
   },
 ];
 
