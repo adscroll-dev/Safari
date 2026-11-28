@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -111,15 +112,12 @@ func (f *fakeMailer) firstBody(to string) string {
 	return ""
 }
 
-type blockingMailer struct {
-	started chan struct{}
-	release chan struct{}
-}
+// failingMailer always fails delivery, so tests can prove a failed send
+// is reported instead of answered as code_sent.
+type failingMailer struct{}
 
-func (m *blockingMailer) Send(string, string, string) error {
-	close(m.started)
-	<-m.release
-	return nil
+func (m *failingMailer) Send(string, string, string) error {
+	return errors.New("simulated delivery failure")
 }
 
 var codeRe = regexp.MustCompile(`\b\d{6}\b`)

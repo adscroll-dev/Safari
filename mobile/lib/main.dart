@@ -4140,6 +4140,8 @@ class _HomePageState extends State<HomePage>
     bool obscureText = false,
     Widget? suffix,
     void Function(String)? onSubmitted,
+    void Function(String)? onChanged,
+    List<TextInputFormatter>? inputFormatters,
     int? maxLength,
     TextAlign textAlign = TextAlign.start,
     TextStyle? style,
@@ -4176,6 +4178,8 @@ class _HomePageState extends State<HomePage>
             textAlign: textAlign,
             style: style ?? const TextStyle(fontSize: 16),
             onSubmitted: onSubmitted,
+            onChanged: onChanged,
+            inputFormatters: inputFormatters,
             decoration: InputDecoration(
               prefixIcon: Icon(icon, color: const Color(0xFF008069)),
               suffixIcon: suffix,
@@ -4458,6 +4462,14 @@ class _HomePageState extends State<HomePage>
                         fontSize: 26,
                         letterSpacing: 10,
                         fontWeight: FontWeight.w700),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    onChanged: (v) {
+                      // Auto-submit once the 6th digit is typed; letters
+                      // cannot be typed (digits-only formatter above).
+                      if (v.length == 6) _verifyCode();
+                    },
                     onSubmitted: (_) => _verifyCode(),
                   ),
                   const SizedBox(height: 20),
@@ -4912,13 +4924,20 @@ class _HomePageState extends State<HomePage>
                     ),
                   ),
                   if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white.withOpacity(0.8),
+                    // Scale down instead of clipping: the full subtitle
+                    // (e.g. "last seen 01/01/26") must stay readable in
+                    // the narrow header column.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.white.withOpacity(0.8),
+                        ),
                       ),
                     ),
                 ],
@@ -5075,7 +5094,19 @@ class _HomePageState extends State<HomePage>
 
   String _presenceSubtitle(String? raw) {
     final time = _parseTime(raw);
-    return time == null ? '' : 'last seen ${_callTimeLabel(time)}';
+    if (time == null) return '';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(time.year, time.month, time.day);
+    // Dates over a week old use a short 2-digit year: the full
+    // "last seen 01/01/2026" is too long for the narrow DM header
+    // column and was clipped to "last seen 01/01/1".
+    if (today.difference(day).inDays >= 7) {
+      final d =
+          '${time.day.toString().padLeft(2, '0')}/${time.month.toString().padLeft(2, '0')}/${(time.year % 100).toString().padLeft(2, '0')}';
+      return 'last seen $d';
+    }
+    return 'last seen ${_callTimeLabel(time)}';
   }
 
   /// @username of the other member of a DM (chat header subtitle).
